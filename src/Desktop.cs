@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
@@ -7,7 +7,6 @@ using System.Diagnostics;
 using System.Threading;
 using System.ComponentModel;
 using System.IO;
-using System.Threading.Tasks;
 using System.Drawing.Drawing2D;
 using System.Collections.Generic;
 
@@ -41,10 +40,12 @@ partial class DesktopCat : Form
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+    [DllImport("kernel32.dll", EntryPoint = "RtlZeroMemory")] static extern void ZeroMemory(IntPtr dest, UIntPtr size);
     [DllImport("user32.dll", SetLastError = true)] static extern bool UpdateLayeredWindow(IntPtr window, IntPtr target, ref Point topLeft, ref Size size, IntPtr dc, ref Point source, uint key, ref Blend blend, uint mode);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window, IntPtr z, int x, int y, int w, int h, uint flags);
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+    [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr hWnd, uint dwAffinity);
     protected override CreateParams CreateParams
     {
         get
@@ -63,8 +64,19 @@ partial class DesktopCat : Form
     }
     protected override void WndProc(ref Message m)
     {
+        if (m.Msg == FramePacer.WM_APP_FRAME)
+        {
+            TickFrame();
+            return;
+        }
         if (m.Msg == 0xff)
             ReadWheel(m.LParam);
+        if (m.Msg == 0x007E) // WM_DISPLAYCHANGE (resolution / refresh rate / monitor topology change)
+        {
+            displayDirty = true;
+            if (pacer != null && monitor != IntPtr.Zero)
+                pacer.UpdateMonitor(monitor);
+        }
         if (m.Msg == 0x0312 && m.WParam.ToInt32() == 1)
         {
             ToggleStudio();
@@ -77,19 +89,21 @@ partial class DesktopCat : Form
         }
         base.WndProc(ref m);
     }
-    IntPtr dc, dib, previous, monitor;
+    IntPtr dc, dib, dibPixels, previous, monitor;
     Bitmap bitmap;
     int side, selected = 1;
     Rectangle area;
     float scale, dpi = 1;
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+    FramePacer pacer;
+    readonly byte[] rawBuffer = new byte[64];
     readonly EventWaitHandle quit;
     readonly NotifyIcon tray = new NotifyIcon();
     readonly StudioWindow studio = new StudioWindow();
     readonly Icon icon;
     readonly bool test;
-    bool hotkeyRegistered, firstRun;
+    bool hotkeyRegistered, firstRun, displayDirty = true;
     [StructLayout(LayoutKind.Sequential)]
     struct Device
     {
@@ -100,13 +114,12 @@ partial class DesktopCat : Form
     void ReadWheel(IntPtr h)
     {
         uint offset = (uint)(8 + 2 * IntPtr.Size), len = 64;
-        byte[] bytes = new byte[64];
-        uint read = GetRawInputData(h, 0x10000003, bytes, ref len, offset);
-        if (read == UInt32.MaxValue || read < offset + 8 || len > 64 || bytes[0] != 0)
+        uint read = GetRawInputData(h, 0x10000003, rawBuffer, ref len, offset);
+        if (read == UInt32.MaxValue || read < offset + 8 || len > 64 || rawBuffer[0] != 0)
             return;
         int pos = (int)offset + 4;
-        if ((BitConverter.ToUInt16(bytes, pos) & 0x400) != 0)
-            wheel -= BitConverter.ToInt16(bytes, pos + 2);
+        if ((BitConverter.ToUInt16(rawBuffer, pos) & 0x400) != 0)
+            wheel -= BitConverter.ToInt16(rawBuffer, pos + 2);
     }
 
     static readonly string[] coats = { "黑猫", "橘猫", "白猫 · 灰色爱心", "三花", "美短 · 银虎斑", "狸花", "暹罗猫" };
@@ -116,15 +129,15 @@ partial class DesktopCat : Form
     readonly HashSet<string> seen = new HashSet<string>();
     readonly string config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PawCursor", "settings.txt");
     static readonly int TestFrames = 512 + 24 * coats.Length;
-    bool paused, ready, drawing, started, yarn = true;
+    bool paused, ready, drawing, started, yarn = true, hideFromCapture = true;
     int coat, lang, wheel, count, priorButtons, priorVol;
-    double last, raise, lastVolume = -1;
+    double last, raise, lastVolume = -1, nextDisplayCheck;
     Point anchor;
     bool dragging;
     string demo = "";
     int previewPaw;
     double previewAt;
-    class Input
+    struct Input
     {
         public Point pointer;
         public int press, scroll, volume;
@@ -132,7 +145,7 @@ partial class DesktopCat : Form
         public string demo;
         public double time, dt;
     }
-    class Pose
+    struct Pose
     {
         public Point origin;
         public string state;
@@ -149,9 +162,17 @@ partial class DesktopCat : Form
             VolumeIndex = Math.Max(0, Array.IndexOf(levels, effects.Volume)),
             Lang = lang,
             Yarn = yarn,
+            HideFromCapture = hideFromCapture,
             Paused = paused,
             Dpi = monitorDpi
         };
+    }
+    void ApplyCaptureAffinity()
+    {
+        if (test || !IsHandleCreated) return;
+        // WDA_EXCLUDEFROMCAPTURE (0x11) hides the overlay from screenshots/recordings on Win10 2004+ & Win11.
+        // Never fall back to WDA_MONITOR (0x01) which would paint a black box in captures.
+        SetWindowDisplayAffinity(Handle, hideFromCapture ? 0x11u : 0x00u);
     }
     void SyncStudio()
     {
@@ -164,6 +185,8 @@ partial class DesktopCat : Form
         if (studio.Visible)
         {
             studio.HidePanel();
+            if (pacer != null && paused)
+                pacer.SetMode(FramePacer.ModeIdle, 160);
             return;
         }
         Point pt = Cursor.Position;
@@ -172,6 +195,11 @@ partial class DesktopCat : Form
         float monDpi = GetDpiForMonitor(mon, 0, out dx, out dy) == 0 ? dx / 96f : 1f;
         Rectangle work = Screen.FromPoint(pt).WorkingArea;
         studio.OpenNear(pt, work, BuildStudioState(monDpi));
+        if (pacer != null)
+        {
+            pacer.UpdateMonitor(mon);
+            pacer.SetMode(FramePacer.ModeActive, 16);
+        }
     }
     void SaveOptions()
     {
@@ -180,7 +208,7 @@ partial class DesktopCat : Form
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(config));
-            File.WriteAllText(config, String.Join(",", coat, selected, effects.Volume, yarn ? 1 : 0, lang));
+            File.WriteAllText(config, String.Join(",", coat, selected, effects.Volume, yarn ? 1 : 0, lang, hideFromCapture ? 1 : 0));
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
@@ -214,6 +242,8 @@ partial class DesktopCat : Form
                     yarn = values[3] != 0;
                     if (source == config && values.Length >= 5 && values[4] >= 0 && values[4] < Locale.Count)
                         lang = values[4];
+                    if (source == config && values.Length >= 6)
+                        hideFromCapture = values[5] != 0;
                 }
             }
             catch (Exception) {/* Invalid or unavailable settings use defaults. */}
@@ -285,6 +315,13 @@ partial class DesktopCat : Form
             SaveOptions();
             SyncStudio();
         };
+        studio.CaptureHideToggled += delegate
+        {
+            hideFromCapture = !hideFromCapture;
+            ApplyCaptureAffinity();
+            SaveOptions();
+            SyncStudio();
+        };
         studio.LangPicked += id =>
         {
             lang = id;
@@ -302,7 +339,8 @@ partial class DesktopCat : Form
                 effects.Stop();
                 wheel = 0;
             }
-            timer.Interval = paused ? 160 : 15;
+            if (pacer != null)
+                pacer.SetMode(paused && !studio.Visible ? FramePacer.ModeIdle : FramePacer.ModeActive, 160);
             SyncStudio();
         };
         studio.QuitRequested += delegate
@@ -311,7 +349,7 @@ partial class DesktopCat : Form
         };
         LoadOptions();
         tray.Visible = !test;
-        timer.Interval = 15;
+        timer.Interval = 1;
         timer.Tick += Tick;
         Shown += Start;
         FormClosed += delegate
@@ -319,7 +357,7 @@ partial class DesktopCat : Form
             EndRenderer();
         };
     }
-    async void Start(object sender, EventArgs args)
+    void Start(object sender, EventArgs args)
     {
         try
         {
@@ -327,9 +365,16 @@ partial class DesktopCat : Form
             {
                 RegisterRawInputDevices(new[] { new Device { page = 1, usage = 2, flags = 0x100, target = Handle } }, 1, (uint)Marshal.SizeOf(typeof(Device)));
                 hotkeyRegistered = RegisterHotKey(Handle, 1, 0x0001, 0x50); // Alt + P
+                ApplyCaptureAffinity();
+                monitor = MonitorFromPoint(Cursor.Position, 2);
+                pacer = new FramePacer(Handle);
+                pacer.UpdateMonitor(monitor);
+                pacer.Start();
             }
-            timer.Start();
-            await BeginRenderer();
+            else
+            {
+                timer.Start();
+            }
             started = true;
             if (firstRun)
             {
@@ -344,6 +389,11 @@ partial class DesktopCat : Form
         if (IsDisposed)
             return;
         timer.Stop();
+        if (pacer != null)
+        {
+            pacer.Dispose();
+            pacer = null;
+        }
         count = -1;
         if (test)
             Console.Error.WriteLine(ex);
@@ -358,6 +408,7 @@ partial class DesktopCat : Form
             bitmap.Dispose();
             bitmap = null;
         }
+        dibPixels = IntPtr.Zero;
         if (dc != IntPtr.Zero)
         {
             SelectObject(dc, previous);
@@ -366,10 +417,20 @@ partial class DesktopCat : Form
             dc = IntPtr.Zero;
         }
     }
+    void ClearSurface()
+    {
+        if (dibPixels != IntPtr.Zero && side > 0)
+            ZeroMemory(dibPixels, new UIntPtr((uint)(side * side * 4)));
+    }
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
+            if (pacer != null)
+            {
+                pacer.Dispose();
+                pacer = null;
+            }
             if (hotkeyRegistered && IsHandleCreated)
             {
                 UnregisterHotKey(Handle, 1);
@@ -399,6 +460,7 @@ partial class DesktopCat : Form
         dib = CreateDIBSection(dc, ref h, 0, out pixels, IntPtr.Zero, 0);
         if (dib == IntPtr.Zero)
             throw new Win32Exception();
+        dibPixels = pixels;
         previous = SelectObject(dc, dib);
         bitmap = new Bitmap(n, n, n * 4, PixelFormat.Format32bppPArgb, pixels);
     }
@@ -411,6 +473,8 @@ partial class DesktopCat : Form
     Input Sample(CursorState cursor)
     {
         double now = clock.Elapsed.TotalSeconds;
+        if (last <= 0)
+            last = now - (1.0 / (pacer != null ? pacer.RefreshRate : 60.0));
         var input = new Input { pointer = cursor.pos, time = now, dt = Math.Max(.001, Math.Min(now - last, .06)), demo = demo };
         demo = "";
         last = now;
@@ -486,30 +550,33 @@ partial class DesktopCat : Form
         }
         return input;
     }
-    void DrawYarn(PointF at, double now)
+    void DrawYarn(Graphics g, PointF at, double now)
     {
-        using (var g = Graphics.FromImage(bitmap))
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float unit = scale * dpi;
+        float bound = 13 * unit;
+        g.TranslateTransform(Math.Max(bound, Math.Min(side - bound, at.X)), Math.Max(bound, Math.Min(side - bound, at.Y)));
+        g.ScaleTransform(unit, unit);
+        using (var thread = new Pen(Color.FromArgb(190, 45, 89), 1.7f))
         {
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            float unit = scale * dpi;
-            float bound = 13 * unit;
-            g.TranslateTransform(Math.Max(bound, Math.Min(side - bound, at.X)), Math.Max(bound, Math.Min(side - bound, at.Y)));
-            g.ScaleTransform(unit, unit);
-            using (var thread = new Pen(Color.FromArgb(190, 45, 89), 1.7f))
-            {
-                g.DrawBezier(thread, 0, 7, 10, 16, 13, -1, 23, 10);
-                g.RotateTransform((float)now * 136);
-                g.FillEllipse(Brushes.White, -12, -12, 24, 24);
-                g.FillEllipse(Brushes.HotPink, -10, -10, 20, 20);
-                g.DrawEllipse(thread, -10, -10, 20, 20);
-                for (int j = -1; j <= 1; j++)
-                    g.DrawBezier(thread, -8, j * 4 - 3, -4, j * 4 + 3, 3, j * 4 + 5, 8, j * 4 + 1);
-                g.DrawArc(Pens.MistyRose, -7, -8, 10, 15, 100, 150);
-            }
+            g.DrawBezier(thread, 0, 7, 10, 16, 13, -1, 23, 10);
+            g.RotateTransform((float)now * 136);
+            g.FillEllipse(Brushes.White, -12, -12, 24, 24);
+            g.FillEllipse(Brushes.HotPink, -10, -10, 20, 20);
+            g.DrawEllipse(thread, -10, -10, 20, 20);
+            for (int j = -1; j <= 1; j++)
+                g.DrawBezier(thread, -8, j * 4 - 3, -4, j * 4 + 3, 3, j * 4 + 5, 8, j * 4 + 1);
+            g.DrawArc(Pens.MistyRose, -7, -8, 10, 15, 100, 150);
         }
     }
-    async void Tick(object sender, EventArgs args)
+    void Tick(object sender, EventArgs args)
     {
+        TickFrame();
+    }
+    void TickFrame()
+    {
+        if (IsDisposed)
+            return;
         if (quit.WaitOne(0))
         {
             Close();
@@ -517,15 +584,30 @@ partial class DesktopCat : Form
         }
         if (!started)
         {
+            if (pacer != null)
+                pacer.CompleteFrame();
             if (clock.Elapsed.TotalSeconds > 25)
                 Fail(new TimeoutException(Locale.Get(lang).Timeout));
             return;
         }
-        if (paused || drawing)
+        if (drawing)
+        {
+            if (pacer != null)
+                pacer.CompleteFrame();
             return;
+        }
         drawing = true;
         try
         {
+            bool studioOpen = !test && studio.Visible;
+            if (studioOpen)
+                studio.PulseStage();
+            if (paused)
+            {
+                if (pacer != null)
+                    pacer.SetMode(studioOpen ? FramePacer.ModeActive : FramePacer.ModeIdle, 160);
+                return;
+            }
             var cursor = new CursorState { size = Marshal.SizeOf(typeof(CursorState)) };
             bool visible = GetCursorInfo(ref cursor) && cursor.flags == 1;
             if (!test && !visible)
@@ -534,29 +616,35 @@ partial class DesktopCat : Form
                     Hide();
                 ready = false;
                 effects.Stop();
-                timer.Interval = 80;
+                if (pacer != null)
+                    pacer.SetMode(studioOpen ? FramePacer.ModeActive : FramePacer.ModeIdle, 80);
                 return;
             }
             var input = Sample(cursor);
             var mon = MonitorFromPoint(input.pointer, 2);
             input.reset |= !ready || mon != monitor;
-            if (input.reset || count % 100 == 0)
+            if (input.reset || displayDirty || (!test && input.time >= nextDisplayCheck))
             {
                 monitor = mon;
+                displayDirty = false;
+                nextDisplayCheck = input.time + 1.5;
                 area = SystemInformation.VirtualScreen;
                 uint dx, dy;
                 dpi = !test && GetDpiForMonitor(mon, 0, out dx, out dy) == 0 ? dx / 96f : 1;
                 CreateSurface();
+                if (pacer != null)
+                    pacer.UpdateMonitor(mon);
             }
             ready = true;
-            Pose pose = await Render(input);
+            Pose pose = Render(input);
             if (IsDisposed || paused || !ready)
                 return;
-            if (pose.ball.HasValue)
-                DrawYarn(pose.ball.Value, input.time);
             effects.Step(pose.state, input.time, coat == 1, pose.hit, pose.voice);
-            timer.Interval = test ? 1 : pose.state == "sleep" ? 36 : 15;
-            if (!test && input.time > raise && !studio.Visible)
+            if (test)
+                timer.Interval = 1;
+            else if (pacer != null)
+                pacer.SetMode(pose.state == "sleep" && !studioOpen ? FramePacer.ModeSleep : FramePacer.ModeActive, 16);
+            if (!test && input.time > raise && !studioOpen)
             {
                 SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x13);
                 raise = input.time + 1.5;
@@ -588,7 +676,7 @@ partial class DesktopCat : Form
                 float[] testDpis = { 1f, 1.25f, 1.5f, 1.75f, 2f };
                 for (int id = 0; id < Locale.Count; id++)
                 {
-                    using (var snap = studio.Snapshot(new StudioWindow.State { Coat = id % coats.Length, Size = 1, VolumeIndex = 2, Lang = id, Yarn = true, Dpi = testDpis[id] }, id % 3, id % 2 == 1))
+                    using (var snap = studio.Snapshot(new StudioWindow.State { Coat = id % coats.Length, Size = 1, VolumeIndex = 2, Lang = id, Yarn = true, HideFromCapture = true, Dpi = testDpis[id] }, id % 3, id % 2 == 1))
                     {
                         if (snap.Width < 700 || snap.GetPixel(snap.Width / 2, snap.Height / 2).A < 200)
                             throw new InvalidDataException("StudioWindow render failed for locale " + id);
@@ -598,7 +686,12 @@ partial class DesktopCat : Form
             }
         }
         catch (Exception ex) { Fail(ex); }
-        finally { drawing = false; }
+        finally
+        {
+            drawing = false;
+            if (pacer != null)
+                pacer.CompleteFrame();
+        }
     }
     void VerifyFrame(Pose pose)
     {

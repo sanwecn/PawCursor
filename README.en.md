@@ -4,7 +4,7 @@
 
 A pure C# desktop kitten for Windows. Completely offline, transparent, click-through, single-file executable with zero external runtime dependencies. Your kitten chases your cursor, winds up and swats clicks with its paws, bats a yarn ball while you drag, and curls up for a nap when you pause.
 
-**[Download Windows x64 (v1.0.2)](https://github.com/miniongk/PawCursor/releases/latest/download/PawCursor-win-x64.zip)** · [Releases](https://github.com/miniongk/PawCursor/releases) · [MIT License](LICENSE)
+**[Download Windows x64 (v1.2.0)](https://github.com/miniongk/PawCursor/releases/latest/download/PawCursor-win-x64.zip)** · [Releases](https://github.com/miniongk/PawCursor/releases) · [MIT License](LICENSE)
 
 ![Live animated kitten chasing, swatting, playing with yarn, napping, and Siamese showcase](docs/actions.gif)
 
@@ -15,8 +15,11 @@ A pure C# desktop kitten for Windows. Completely offline, transparent, click-thr
 - **Pure C# Real-Time 3D Rendering**: Articulated 3D joint projection, soft-blended silhouette, and velvet top-light shading — no WebView2 or third-party runtimes required, with native multi-monitor & per-monitor DPI support.
 - **7 Distinct Coats**: Black Cat, Orange Tabby, White · Grey Heart, Calico, Silver Tabby, Mackerel Tabby, and Siamese. All markings are evaluated directly on the 3D surface so they never bleed through or detach while turning, rolling, or raising paws.
 - **Expressive Motion & Comic Effects**: Spring-driven ear physics, squash-and-stretch paw swats, sparkling eyes, rosy blush, natural blinking, angle-aware 3D toe beans, impact rays, `MEOW!` bubbles, floating `Zzz`s, hearts, dizzy stars, and a forehead loading spinner.
-- **Interactive Gestures & Previews**: 16 live reactive actions plus **Wash face**, **Knead**, and **Demo all three swats** previews from the tray menu.
+- **Multi-Tier Autonomous Chasing & Run-Up Pounce**: Instead of rigid cursor tethering, your kitten adapts naturally by distance and pace — strolling calmly nearby, sprinting energetically across medium/far distances, and when the pointer moves far away, taking a running approach before probabilistically pausing into a **hunter crouch → hind-leg push-off → parabolic ballistic pounce → front-paw cushioned landing** right beside your cursor.
+- **Natural Idle Life & Easter Eggs**: Keeps its natural arrival heading when you stop (no robotic spin), then unhurriedly sits before napping — occasionally surprising you with **face washing**, **kneading**, a **curious paw poke at your cursor**, or two secret Easter eggs (**hind-leg ear scratch + head shake**, and **standing up to bat at an invisible floating butterfly**).
+- **Interactive Gestures & Previews**: Real-time multi-tier chasing, run-up pounce, idle Easter eggs, and 16 reactive actions, plus **Wash Face**, **Knead**, **Pounce Leap**, and **3 Swats** previews right inside PawCursor Studio.
 - **PawCursor Studio Control Panel**: No more clunky taskbar right-click menus! Press **`Alt + P`** (or `Alt + Middle-Click`, or click the tray cat icon) to open a frameless rounded control window featuring a **live 60fps 3D interactive kitten stage** on the left and clean tabbed controls on the right (7 coats + Surprise Me, size, 12 action previews, volume, yarn ball toggle, and 5 languages), adapting automatically to Windows Light/Dark themes.
+- **Hide from Screenshots & Screen Recording**: Uses native Windows `WDA_EXCLUDEFROMCAPTURE` so your kitten stays visible on your monitor while staying completely invisible in screenshots, recordings, and screen shares (enabled by default; toggleable anytime in PawCursor Studio).
 - **Built-in 5 Languages**: Supports **简体中文, 繁體中文, English, 日本語, 한국어** — auto-detects your Windows UI language on first launch and switches live inside the Studio panel without restarting.
 
 ## Getting Started
@@ -27,14 +30,16 @@ Press **`Alt + P`** anytime (or `Alt + Middle-Click`, or click the tray cat icon
 
 | Input | Kitten Reaction |
 | --- | --- |
-| Move mouse | Walk or sprint with anti-slip footwork |
+| Move mouse | Calm walk nearby, brisk sprint at medium/far range with anti-slip footwork |
+| Move mouse very far away | Sprints into striking range, then probabilistically crouches & pounces onto the cursor |
+| Pause mouse | Keeps natural heading → sits (occasional wash / knead / poke / ear-scratch / butterfly-bat Easter eggs) → curls up & sleeps (`Zzz`) |
 | Left / Right / Middle click | Wind up left, right, or both paws and arc-swat onto cursor with sound & impact rays |
 | Left-drag | Crouch and playfully bat a rolling pink yarn ball |
 | Scroll wheel | Tuck and somersault roll |
 | Volume keys | Meow aloud with a `MEOW!` speech bubble |
 | Gentle / Fast shake | Happy 360° spin with hearts / Dizzy tumble with orbiting stars |
 | Windows busy cursor | Forehead loading spinner |
-| Pause then move | Sit, lie down, fall asleep with `Zzz`, stretch & wake up |
+| Move again after nap | Stretches and wakes up with a yawn |
 
 ## Audio & Privacy
 

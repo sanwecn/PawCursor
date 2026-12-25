@@ -2,6 +2,7 @@ using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 
 internal sealed partial class Cat
 {
@@ -12,6 +13,7 @@ internal sealed partial class Cat
     readonly int[] pixels,rim,integral;
     readonly Bitmap surface;
     int xMin,xMax,yMin,yMax;
+    int prevYMin,prevYMax;
 
     public Cat(int density)
     {
@@ -21,12 +23,24 @@ internal sealed partial class Cat
         radius=(int)Math.Round(3.15*samples);
         rim=new int[radius+1];
         for(int i=0;i<=radius;i++)rim[i]=(int)Math.Round(Math.Sqrt(radius*radius-i*i));
+        prevYMin=h;prevYMax=-1;
     }
-    public void Dispose(){surface.Dispose();}
+    public void Dispose()
+    {
+        surface.Dispose();
+        DisposeAccents();
+    }
     void Clear()
     {
-        Array.Clear(parts,0,parts.Length);
-        Array.Clear(pixels,0,pixels.Length);
+        if(prevYMin<=prevYMax)
+        {
+            int pTop=Math.Max(0,prevYMin);
+            int pBot=Math.Min(h-1,prevYMax);
+            Array.Clear(parts,pTop*w,(pBot-pTop+1)*w);
+            int cTop=Math.Max(0,prevYMin-radius);
+            int cBot=Math.Min(h-1,prevYMax+radius);
+            Array.Clear(pixels,cTop*w,(cBot-cTop+1)*w);
+        }
         xMin=w;yMin=h;xMax=yMax=0;
     }
     void Round(V center,double size,int part)
@@ -57,60 +71,142 @@ internal sealed partial class Cat
     }
     void Ball(V center, float size, int part)
     {
-        float k = size * size;
-        Span(center, size, part, 1 / k, 1 / k, 0, 0, 0, k);
-    }
-    void Span(V center, float r, int part, float xx, float yy, float xy, float zx, float zy, float zz)
-    {
         float cx = (float)((center.x + X0) * samples - .5f), cy = (float)((center.y + Y0) * samples - .5f);
-        int x0 = Math.Max(radius + 1, (int)(cx - r * samples)), x1 = Math.Min(w - radius - 2, (int)(cx + r * samples));
-        int y0 = Math.Max(radius + 1, (int)(cy - r * samples)), y1 = Math.Min(h - radius - 2, (int)(cy + r * samples));
+        float rs = size * samples;
+        int x0 = Math.Max(radius + 1, (int)(cx - rs)), x1 = Math.Min(w - radius - 2, (int)(cx + rs));
+        int y0 = Math.Max(radius + 1, (int)(cy - rs)), y1 = Math.Min(h - radius - 2, (int)(cy + rs));
+        if (x0 > x1 || y0 > y1) return;
         xMin = Math.Min(xMin, x0);
         xMax = Math.Max(xMax, x1);
         yMin = Math.Min(yMin, y0);
         yMax = Math.Max(yMax, y1);
         float k = 1f / samples;
+        float r2 = size * size;
+        float invR2 = 1f / r2;
+        float cz = (float)center.z;
+        byte partByte = (byte)part;
+        byte[] parts = this.parts;
+        float[] depth = this.depth;
+        for (int y = y0; y <= y1; y++)
+        {
+            float dy = (y - cy) * k;
+            float line = 1f - invR2 * dy * dy;
+            if (line <= 0f) continue;
+            float half = (float)Math.Sqrt(line * r2) * samples;
+            int rx0 = Math.Max(x0, (int)Math.Floor(cx - half));
+            int rx1 = Math.Min(x1, (int)Math.Ceiling(cx + half));
+            int i = y * w + rx0;
+            for (int x = rx0; x <= rx1; x++, i++)
+            {
+                float dx = (x - cx) * k;
+                float inside = line - dx * (invR2 * dx);
+                if (inside <= 0f) continue;
+                float zSq = inside * r2;
+                if (parts[i] != 0)
+                {
+                    float dz = depth[i] - cz;
+                    if (dz >= 0f && zSq <= dz * dz) continue;
+                }
+                float z = cz + (float)Math.Sqrt(zSq);
+                if (parts[i] != 0 && z <= depth[i]) continue;
+                parts[i] = partByte;
+                depth[i] = z;
+            }
+        }
+    }
+    void Span(V center, float r, int part, float xx, float yy, float xy, float zx, float zy, float zz)
+    {
+        float cx = (float)((center.x + X0) * samples - .5f), cy = (float)((center.y + Y0) * samples - .5f);
+        float rx = r, ry = r;
+        float det = xx * yy - .25f * xy * xy;
+        if (det > 1e-8f)
+        {
+            rx = Math.Min(r, (float)Math.Sqrt(yy / det));
+            ry = Math.Min(r, (float)Math.Sqrt(xx / det));
+        }
+        int x0 = Math.Max(radius + 1, (int)(cx - rx * samples)), x1 = Math.Min(w - radius - 2, (int)(cx + rx * samples));
+        int y0 = Math.Max(radius + 1, (int)(cy - ry * samples)), y1 = Math.Min(h - radius - 2, (int)(cy + ry * samples));
+        if (x0 > x1 || y0 > y1) return;
+        xMin = Math.Min(xMin, x0);
+        xMax = Math.Max(xMax, x1);
+        yMin = Math.Min(yMin, y0);
+        yMax = Math.Max(yMax, y1);
+        float k = 1f / samples;
+        float inv2xx = .5f / xx;
+        float cz = (float)center.z;
+        byte partByte = (byte)part;
+        byte[] parts = this.parts;
+        float[] depth = this.depth;
         for (int y = y0; y <= y1; y++)
         {
             float dy = (y - cy) * k;
             float line = 1 - yy * dy * dy;
             float skew = dy * xy;
-            float z0 = (float)center.z + dy * zy;
-            int i = y * w + x0;
-            for (int x = x0; x <= x1; x++, i++)
+            float disc = skew * skew + 4f * xx * line;
+            if (disc <= 0f) continue;
+            float mid = -skew * inv2xx;
+            float half = (float)Math.Sqrt(disc) * inv2xx;
+            int rx0 = Math.Max(x0, (int)Math.Floor(cx + (mid - half) * samples));
+            int rx1 = Math.Min(x1, (int)Math.Ceiling(cx + (mid + half) * samples));
+            float z0 = cz + dy * zy;
+            int i = y * w + rx0;
+            for (int x = rx0; x <= rx1; x++, i++)
             {
                 float dx = (x - cx) * k, inside = line - dx * (xx * dx + skew);
                 if (inside <= 0)
                     continue;
-                float z = z0 + dx * zx + (float)Math.Sqrt(inside * zz);
+                float zBase = z0 + dx * zx;
+                float zSq = inside * zz;
+                if (parts[i] != 0)
+                {
+                    float dz = depth[i] - zBase;
+                    if (dz >= 0f && zSq <= dz * dz)
+                        continue;
+                }
+                float z = zBase + (float)Math.Sqrt(zSq);
                 if (parts[i] != 0 && z <= depth[i])
                     continue;
-                parts[i] = (byte)part;
+                parts[i] = partByte;
                 depth[i] = z;
             }
         }
     }
     // Grow the union of all parts once, so the white keyline never cuts
     // across a shoulder, the base of the tail, or a moving front paw.
+    // Because every solid pixel is overwritten in Paint(), dilating only the
+    // 4-connected silhouette boundary produces the exact same exterior outline
+    // while avoiding interior overdraw.
     void Outline(int color)
     {
+        byte[] parts = this.parts;
+        int[] pixels = this.pixels;
+        int[] rim = this.rim;
+        int w = this.w, r = this.radius;
         for (int y = yMin; y <= yMax; y++)
         {
             int row = y * w;
             for (int x = xMin; x <= xMax;)
             {
-                if (parts[row + x] == 0)
+                int idx = row + x;
+                if (parts[idx] == 0 || (parts[idx - 1] != 0 && parts[idx + 1] != 0 && parts[idx - w] != 0 && parts[idx + w] != 0))
                 {
                     x++;
                     continue;
                 }
                 int lo = x;
-                while (x <= xMax && parts[row + x] != 0)
+                x++;
+                while (x <= xMax)
+                {
+                    int nx = row + x;
+                    if (parts[nx] == 0 || (parts[nx - 1] != 0 && parts[nx + 1] != 0 && parts[nx - w] != 0 && parts[nx + w] != 0))
+                        break;
                     x++;
-                for (int j = -radius; j <= radius; j++)
+                }
+                for (int j = -r; j <= r; j++)
                 {
                     int d = rim[Math.Abs(j)], offset = row + j * w;
-                    for (int i = offset + lo - d; i < offset + x + d; i++)
+                    int end = offset + x + d;
+                    for (int i = offset + lo - d; i < end; i++)
                         pixels[i] = color;
                 }
             }
@@ -123,12 +219,17 @@ internal sealed partial class Cat
     {
         int d=(int)Math.Round(2.05*samples);
         int left=xMin-d-1, right=xMax+d,top=yMin-d-1,bottom=yMax+d;
+        int[] integral = this.integral;
+        byte[] parts = this.parts;
+        float[] depth = this.depth;
+        int w = this.w;
         Array.Clear(integral,top*w+left,right-left+1);
         for(int y=top+1;y<=bottom;y++)
         {
             int sum=0;
-            integral[y*w+left]=0;
-            for(int i=y*w+left+1;i<=y*w+right;i++)
+            int row=y*w;
+            integral[row+left]=0;
+            for(int i=row+left+1,end=row+right;i<=end;i++)
             {
                 if(parts[i]!=0)sum++;
                 integral[i]=sum+integral[i-w];
@@ -137,7 +238,7 @@ internal sealed partial class Cat
         int low=(int)(.472*(2*d+1)*(2*d+1)), up=w*(d+1), down=w*d;
         for(int y=yMin;y<=yMax;y++)
         {
-            for(int i=y*w+xMin;i<=y*w+xMax;i++)
+            for(int i=y*w+xMin,end=y*w+xMax;i<=end;i++)
             {
                 int score=integral[i+down+d]-integral[i+down-d-1]-integral[i-up+d]+integral[i-up-d-1];
                 if(score<low){parts[i]=0;continue;}
@@ -158,14 +259,13 @@ internal sealed partial class Cat
         if(i>=Leg && i<Tail && j>=Leg && j<Tail && (i-Leg)%4==(j-Leg)%4)return false;
         return depth[a]>depth[b]+4;
     }
-    void Paint(Graphics g)
+    void ShadeRows(int rowStart, int rowEnd, float k, int gap, float nz)
     {
-        Soften();
-        Outline(border);
-        float k=1f/samples;
-        int gap=Math.Max(1,(int)Math.Round(.6*samples));
-        float nz=2f*k;
-        for(int row=yMin;row<=yMax;row++)
+        byte[] parts = this.parts;
+        float[] depth = this.depth;
+        int[] pixels = this.pixels;
+        int w = this.w, gapW = gap * w, xMin = this.xMin, xMax = this.xMax, seam = this.seam;
+        for(int row=rowStart;row<=rowEnd;row++)
         {
             double y=(row+.5)*k-Y0;
             for(int x=xMin,i=row*w+xMin;x<=xMax;x++,i++)
@@ -182,10 +282,43 @@ internal sealed partial class Cat
                 // Soft top-front-left studio key light (positive on crown/cheeks, negative under chin/belly).
                 double shade=(.24*dzx+.62*dzy+.74*nz)*inv-.58;
                 int color=Pigment(new V((x+.5)*k-X0,y,zc),id,shade);
-                if(id!=Trunk && id!=Ear && (Crease(i,i+gap)||Crease(i,i-gap)||Crease(i,i+gap*w)||Crease(i,i-gap*w)))
+                if(id!=Trunk && id!=Ear && (Crease(i,i+gap)||Crease(i,i-gap)||Crease(i,i+gapW)||Crease(i,i-gapW)))
                     color=seam;
                 pixels[i]=color;
             }
+        }
+    }
+    void Paint(Graphics g)
+    {
+        if(xMin>xMax || yMin>yMax)
+        {
+            prevYMin=h;prevYMax=-1;
+            return;
+        }
+        prevYMin=yMin;prevYMax=yMax;
+        Soften();
+        Outline(border);
+        float k=1f/samples;
+        int gap=Math.Max(1,(int)Math.Round(.6*samples));
+        float nz=2f*k;
+        int rows=yMax-yMin+1;
+        int procs=Environment.ProcessorCount;
+        if(procs>1 && rows>=96 && rows*(xMax-xMin+1)>=45000)
+        {
+            int chunks=Math.Min(procs,Math.Max(2,rows/32));
+            int per=(rows+chunks-1)/chunks;
+            int yStart=yMin, yEnd=yMax;
+            Parallel.For(0,chunks,c =>
+            {
+                int r0=yStart+c*per;
+                if(r0>yEnd) return;
+                int r1=Math.Min(yEnd,r0+per-1);
+                ShadeRows(r0,r1,k,gap,nz);
+            });
+        }
+        else
+        {
+            ShadeRows(yMin,yMax,k,gap,nz);
         }
         var rect=new Rectangle(0,0,w,h);
         var map=surface.LockBits(rect,ImageLockMode.WriteOnly,PixelFormat.Format32bppPArgb);

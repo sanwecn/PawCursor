@@ -1,18 +1,12 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Threading.Tasks;
 
 partial class DesktopCat
 {
     readonly Kitten kitten = new Kitten();
     Cat model;
     int density;
-
-    Task BeginRenderer()
-    {
-        return Task.FromResult(0);
-    }
 
     void EndRenderer()
     {
@@ -23,7 +17,7 @@ partial class DesktopCat
         }
     }
 
-    Task<Pose> Render(Input input)
+    Pose Render(Input input)
     {
         float unit = scale * dpi;
         var frame = new FrameInput
@@ -41,6 +35,7 @@ partial class DesktopCat
             grab = input.grab,
             busy = input.busy,
             reset = input.reset,
+            fastRest = test,
             demo = input.demo
         };
 
@@ -60,31 +55,34 @@ partial class DesktopCat
         float drawX = (float)(kitten.x - ox);
         float drawY = (float)(kitten.y - oy);
 
+        ClearSurface();
+        PointF? ball = null;
         using (var g = Graphics.FromImage(bitmap))
         {
-            g.Clear(Color.Transparent);
             g.TranslateTransform(drawX, drawY);
             g.ScaleTransform(unit, unit);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+            g.InterpolationMode = unit >= need * .7f ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear;
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             model.Draw(g, coat, kitten.pose, input.time);
+
+            if (kitten.ball)
+            {
+                V grip = model.Grip;
+                PointF at = new PointF(drawX + (float)(grip.x * unit), drawY + (float)((grip.y + 6) * unit));
+                ball = at;
+                g.ResetTransform();
+                DrawYarn(g, at, input.time);
+            }
         }
 
-        var pose = new Pose
+        return new Pose
         {
             origin = new Point(area.X + ox, area.Y + oy),
             state = kitten.state,
             hit = kitten.hit,
-            voice = kitten.voice
+            voice = kitten.voice,
+            ball = ball
         };
-
-        if (kitten.ball)
-        {
-            V grip = model.Grip;
-            pose.ball = new PointF(drawX + (float)(grip.x * unit), drawY + (float)((grip.y + 6) * unit));
-        }
-
-        return Task.FromResult(pose);
     }
 }

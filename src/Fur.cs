@@ -17,8 +17,8 @@ internal sealed partial class Cat
     static readonly int[] Irises={0xffcc53,0xffedaf,0x55c8c5,0xe6ba50,0xc1df74,0xcfde78,0x5dcafa};
     static readonly int[] Rims={0x3d364b,0xb4520f,0x716f78,0x844b32,0x384354,0x55301f,0x825f55};
     int fur,stripe,seam,iris,lid,border,pupil,muzzle,peach,apricot,shadeLo,shadeHi;
-    V leftEye,rightEye,brow;
-    double eyeSize;
+    V leftEye,rightEye,brow,bodyForward,bodyAcross;
+    double eyeSize,invHeadSize,invLength;
     void Palette()
     {
         fur=RGB(Furs[coat]);stripe=RGB(Marks[coat]);
@@ -37,6 +37,10 @@ internal sealed partial class Cat
         leftEye=new V(20.8*h*Math.Sin(.485+turn),eyeY,17.2*h*Math.Cos(.485+turn));
         rightEye=new V(20.8*h*Math.Sin(turn-.485),eyeY,17.2*h*Math.Cos(turn-.485));
         brow=body.Transform(back);
+        bodyForward=body.Transform(forward);
+        bodyAcross=body.Transform(across);
+        invHeadSize=1.0/headSize;
+        invLength=1.0/length;
     }
     int Velvet(int color,double shade)
     {
@@ -46,9 +50,9 @@ internal sealed partial class Cat
     int CalicoBody(V q)
     {
         V rel=q-hips;
-        double u=rel.Dot(body.Transform(forward))/length;
+        double u=rel.Dot(bodyForward)*invLength;
         double high=rel.Dot(brow);
-        double side=rel.Dot(body.Transform(across));
+        double side=rel.Dot(bodyAcross);
         double wave=.05*Math.Sin(side*.22)+.04*Math.Cos(high*.25);
         // Smooth organic 3D saddle patches on back & flanks; chest & belly stay creamy white.
         double backClip=Ease.Ramp(high,-5.5,4.5);
@@ -63,10 +67,10 @@ internal sealed partial class Cat
     }
     int Pigment(V q,int id,double shade)
     {
-        if(id==Skull)return Mask(face.Inverse(q-head)/headSize,shade);
+        if(id==Skull)return Mask(face.Inverse(q-head)*invHeadSize,shade);
         if(id==Ear)
         {
-            V t=face.Inverse(q-head)/headSize;
+            V t=face.Inverse(q-head)*invHeadSize;
             int baseColor=coat==3?(t.x<0?stripe:apricot):fur;
             if(coat==Siamese)baseColor=Blend(fur,stripe,Ease.Ramp(t.y,7,19));
             if(t.y>16 && t.y<28.5 && t.z>1.7 && Math.Abs(Math.Abs(t.x)-12.4)<(28.6-t.y)*.34 && (Math.Abs(t.x)-12.4)*(Math.Abs(t.x)-12.4)+(t.y-20)*(t.y-20)*.23<13)
@@ -141,9 +145,9 @@ internal sealed partial class Cat
         }
         if(coat==0 || coat==2)return Velvet(fur,shade);
         V rel=q-hips;
-        double u=rel.Dot(body.Transform(forward))/length;
+        double u=rel.Dot(bodyForward)*invLength;
         double high=rel.Dot(brow);
-        double side=rel.Dot(body.Transform(across));
+        double side=rel.Dot(bodyAcross);
         if(coat==Siamese)
         {
             double saddle=Ease.Ramp(high,-6,16)*Ease.Ramp(u,1.2,-.3);

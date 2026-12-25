@@ -370,4 +370,177 @@ internal static partial class Moves
         p.phase=t*2;
         return p;
     }
+
+    // Continuous 4-phase feline pounce without any branch discontinuity:
+    // low predator crouch -> hind-leg push-off -> true parabolic airborne arc ->
+    // front-paws-first cushioned touchdown & spring rebound.
+    public static Posture Pounce(double t,double height)
+    {
+        Posture p=Posture.Stand();
+        double coil=Hold(t,0,.13,.20,.30);
+        double push=Bump(t,.29,.085);
+        double u=Ease.Limit((t-.26)/.52);
+        double airArc=4*u*(1-u);
+        double loft=Math.Pow(Math.Max(0,airArc),.92);
+        double air=Hold(t,.24,.34,.72,.82);
+        double ascend=Ease.Ramp(u,.62,0)*air;
+        double dive=Ease.Ramp(u,.52,1)*air;
+        double frontTouch=Bump(t,.79,.075);
+        double land=Bump(t,.84,.085);
+        double rebound=Bump(t,.94,.055);
+        double wiggle=coil*S(t*13);
+
+        // Smooth vertical lift and spine pitch across all phases
+        p.offset.y=height*loft;
+        p.pitch=-.32*push-.24*ascend+.24*dive+.10*frontTouch;
+        p.pivot=18;
+
+        // Spine & head: crouch low -> lift chest on push-off -> stretch in air -> front-first absorb
+        p.hips=new V(
+            1.6*wiggle,
+            28+4.6*coil-1.5*push-2.0*loft-4.2*land,
+            -16.5-3.0*coil-2.5*push-5.2*loft-1.2*land);
+        p.chest=new V(
+            -.6*wiggle,
+            29.5-13.5*coil+2.8*push+.8*loft-6.8*frontTouch-5.5*land,
+            14-1.6*coil+2.8*push+5.2*loft+1.8*frontTouch);
+        p.head=new V(
+            -.6*wiggle,
+            53-16.2*coil+1.5*push-5.5*loft-7.5*frontTouch-6.5*land,
+            23+2.2*coil+4.5*push+8.2*loft+2.0*frontTouch);
+        p.hipTilt=.13*wiggle;
+        p.look=new V(0,.16*coil-.16*push-.12*ascend+.22*dive+.14*land,.06*wiggle);
+
+        // Front paws: tucked in crouch -> reach up & out on push-off -> extend forward -> touch down FIRST
+        double fLift=11*push+13*ascend-2.5*dive;
+        double fReach=-3.2*coil+12*push+19*loft+5.0*frontTouch+2.5*land;
+        p.fl=new V(9.0-.5*loft,Math.Max(0,fLift),17+fReach);
+        p.fr=new V(-9.0+.5*loft,Math.Max(0,fLift),17+fReach);
+        p.curlFL=p.curlFR=.12*coil+.28*push+.25*ascend+.12*dive;
+
+        // Hind paws: stay grounded pushing off during launch -> trail sleekly through apex -> swing under AFTER front paws
+        double bAir=Hold(t,.30,.40,.75,.85);
+        double bBack=-2.2*coil-8.5*push-19*ascend-13*loft+17*dive;
+        double bLift=Math.Max(0,4.5*bAir*(1-.65*dive));
+        p.bl=new V(10.2-.6*loft,bLift,-17+bBack);
+        p.br=new V(-10.2+.6*loft,bLift,-17+bBack);
+        p.curlBL=p.curlBR=.24*bAir;
+
+        // Tail: dips low & twitches in crouch -> streams smoothly behind in flight -> lifts gently on recovery
+        double tailPitch=L(.92-.66*coil,.24+.22*dive,air);
+        double tailSide=.28*wiggle*(1-air);
+        double tailCurl=L(.80-.44*coil,.20+.26*loft,air);
+        double tailHook=L(.46*S(t*6),.16*S(u*1.5),air);
+        p.Tail(tailPitch,tailSide,tailCurl,tailHook);
+        p.ripple=.24*air;
+        p.wave=-Ease.Tau*u;
+        p.tiltTip=.58*coil*S(t*11)*(1-air);
+
+        // Ears, stretch/squash & expression
+        p.Ears(.38*coil+.24*push+.22*ascend+.10*dive+.22*land,.26*coil+.16*air+.12*land);
+        p.scale=1-.08*coil+.04*push+.10*loft-.085*land+.03*rebound;
+        p.spark=Ease.Limit(coil*.85+air*.95+land*.45);
+        p.blush=.42*coil+.46*air+.30*land;
+        p.smile=.62;
+
+        // Soft front-paw touchdown accent lines right as front paws meet ground
+        if(t>=.76&&t<.88)
+        {
+            double puff=Math.Pow(Ease.Limit(1-(t-.76)/.12),1.4)*.50;
+            p.slapL=p.slapR=puff;
+        }
+        return p;
+    }
+
+    // Easter Egg 1: Authentic feline hind-leg ear scratch!
+    // Kitten tilts its head down to meet its lifted left hind paw, rapidly scratches
+    // the folded ear 5 times while squinting happily, sets foot down, and shakes its head.
+    public static Posture EarScratch(double t)
+    {
+        Posture p=Sit(t*2.4,false);
+        double lean=Hold(t,.04,.16,.66,.78);
+        double scratch=Hold(t,.16,.24,.62,.70);
+        double thump=Math.Sin((t-.18)*Ease.Tau*7.5);
+        double kick=Math.Max(0,thump)*scratch;
+        double shake=Hold(t,.79,.83,.91,.96)*S((t-.79)*18);
+
+        // Hunch & lean head down-left to meet the lifted hind foot naturally (no leg over-stretch)
+        p.hips+=new V(-1.8*lean,1.5*lean,1.5*lean);
+        p.chest+=new V(-2.2*lean+.6*kick,-4.2*lean-.8*kick,2.2*lean);
+        p.head+=new V(8.5*lean+.9*kick,-12.5*lean-1.2*kick,3.2*lean);
+        p.hipTilt=-.22*lean;
+        p.chestTilt=-.18*lean+.06*kick;
+        p.look=new V(
+            -.32*lean+.28*shake,
+            .34*lean+.06*kick,
+            .48*lean+.06*kick+.36*shake);
+
+        // Support weight steadily on front paws (right front paw slightly wider for balance)
+        p.fl=new V(6.5,0,17.5);
+        p.fr=new V(-10.5,0,16.5);
+
+        // Lift left hind leg right up to the folded left ear and rapidly thump-scratch!
+        V restBL=p.bl;
+        V scratchBL=new V(17.5+1.8*kick,25.5+8.5*kick,5.5+4.8*kick);
+        p.bl=V.Mix(restBL,scratchBL,lean);
+        p.curlBL=(.32+.52*kick)*lean;
+
+        // Fold left ear tightly under the scratching toes, then flop both ears during head shake
+        p.earL+=(.88*lean+.18*kick+shake*.38);
+        p.earR+=(.14*lean-shake*.38);
+        p.spreadL+=.28*lean+Math.Abs(shake)*.34;
+        p.spreadR+=Math.Abs(shake)*.34;
+
+        p.Tail(.78-.12*lean,-.45*lean,.75,.48*S(t*8));
+        p.tiltTip=.55*lean*S(t*12);
+        p.happy=.82*lean;
+        p.open=1-.85*lean;
+        p.blush=.62*lean;
+        p.smile=.78;
+        return p;
+    }
+
+    // Easter Egg 2: Kitten suddenly spots an invisible floating speck/butterfly overhead,
+    // tracks it with big sparkling eyes, rears up to bat at the air twice, then blinks innocently.
+    public static Posture PeekBug(double t)
+    {
+        Posture p=Sit(t*2.6,false);
+        double track=Hold(t,.03,.12,.78,.90);
+        double rear=Hold(t,.30,.40,.66,.78);
+        double bat1=Bump(t,.45,.075);
+        double bat2=Bump(t,.59,.075);
+        double sweep=S((t-.05)*1.25);
+
+        // Lift chest & gaze upward tracking the imaginary floating butterfly
+        p.hips.y+=1.2*rear;
+        p.chest+=new V(1.6*sweep*track,6.8*rear,-1.8*rear);
+        p.head+=new V(2.4*sweep*track,7.2*rear+1.5*track,-2.2*rear);
+        p.chestTilt=.14*sweep*track;
+        p.look=new V(
+            .38*sweep*track,
+            -.38*track-.14*rear,
+            .20*sweep*track);
+        p.gazeX=.55*sweep*track;
+        p.gazeY=-.78*track;
+
+        // Alternating cute upward air-swats with front paws
+        V idleL=p.fl,idleR=p.fr;
+        V upL=new V(12+3*bat1,34+15*bat1,22+6*bat1);
+        V upR=new V(-12-3*bat2,34+15*bat2,22+6*bat2);
+        p.fl=V.Mix(idleL,upL,Ease.Limit(rear*.75+bat1));
+        p.fr=V.Mix(idleR,upR,Ease.Limit(rear*.75+bat2));
+        p.curlFL=(.28+.55*bat1)*Ease.Limit(rear+bat1);
+        p.curlFR=(.28+.55*bat2)*Ease.Limit(rear+bat2);
+
+        // Innocent double-blink at the end ("nothing happened!")
+        double blinkEnd=Bump(t,.85,.032)+Bump(t,.93,.032);
+        p.open=Ease.Limit(1-.92*blinkEnd);
+        p.Ears(.26*track+.12*rear,.24*track);
+        p.Tail(.75+.25*track,.35*sweep*track,.72,.45*S(t*7));
+        p.tiltTip=.58*track*S(t*10);
+        p.spark=Ease.Limit(.95*track);
+        p.blush=.52*track+.35*rear;
+        p.smile=.72;
+        return p;
+    }
 }
