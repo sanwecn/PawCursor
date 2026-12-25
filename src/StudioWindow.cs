@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-// PawCursor Studio — modern frameless control panel with a live 60fps 3D kitten stage.
+// PawCursor Studio — modern frameless control panel with a live high-refresh-rate 3D kitten stage.
 // All fonts use GraphicsUnit.Pixel inside the DPI-scaled world transform so layout
 // stays crisp and identical across 100%, 125%, 150%, 175% and 200% Windows DPI.
 sealed class StudioWindow : Form
@@ -53,7 +53,6 @@ sealed class StudioWindow : Form
     };
     static readonly int[] VolLevels = { 0, 15, 35, 65, 100 };
 
-    readonly Timer stageTimer = new Timer();
     readonly Stopwatch watch = Stopwatch.StartNew();
     readonly Kitten previewKitten = new Kitten();
     readonly List<HitZone> zones = new List<HitZone>();
@@ -82,9 +81,6 @@ sealed class StudioWindow : Form
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
         Text = "PawCursor Studio";
-
-        stageTimer.Interval = 16;
-        stageTimer.Tick += OnStageTick;
     }
 
     static bool DetectDarkTheme()
@@ -127,8 +123,6 @@ sealed class StudioWindow : Form
     {
         if (disposing)
         {
-            stageTimer.Stop();
-            stageTimer.Dispose();
             if (previewCat != null) { previewCat.Dispose(); previewCat = null; }
         }
         base.Dispose(disposing);
@@ -159,18 +153,17 @@ sealed class StudioWindow : Form
         Location = new Point(x, y);
 
         hoverTag = ""; hoverIndex = -1;
+        zones.Clear();
         stageReset = true;
         lastTick = watch.Elapsed.TotalSeconds;
         ApplyDwmFrame();
         if (!Visible) Show();
         Activate();
-        stageTimer.Start();
         Invalidate();
     }
 
     public void HidePanel()
     {
-        stageTimer.Stop();
         if (Visible) Hide();
     }
 
@@ -185,14 +178,23 @@ sealed class StudioWindow : Form
         base.OnKeyDown(e);
     }
 
-    void OnStageTick(object sender, EventArgs e)
+    Rectangle StagePixelRect()
     {
-        if (!Visible) { stageTimer.Stop(); return; }
+        int x = Math.Max(0, (int)Math.Floor(22f * dpi) - 2);
+        int y = Math.Max(0, (int)Math.Floor((TitleH + 42f) * dpi) - 2);
+        int r = (int)Math.Ceiling((22f + LeftW - 44f) * dpi) + 2;
+        int b = (int)Math.Ceiling((TitleH + 42f + 224f) * dpi) + 2;
+        return new Rectangle(x, y, r - x, b - y);
+    }
+
+    public void PulseStage()
+    {
+        if (!Visible || IsDisposed) return;
         double now = watch.Elapsed.TotalSeconds;
-        double dt = Math.Max(.008, Math.Min(.05, now - lastTick));
+        double dt = Math.Max(.001, Math.Min(.05, now - lastTick));
         lastTick = now;
         StepPreview(now, dt);
-        Invalidate();
+        Invalidate(StagePixelRect());
     }
 
     void StepPreview(double now, double dt)
@@ -671,9 +673,41 @@ sealed class StudioWindow : Form
             g.DrawRectangle(outP, 0.5f, 0.5f, LogicalW - 1f, LogicalH - 1f);
     }
 
+    void RenderStageOnly(Graphics g, bool darkMode)
+    {
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.Bilinear;
+        Color stagePane = darkMode ? Color.FromArgb(30, 28, 37) : Color.FromArgb(242, 239, 233);
+        Color card = darkMode ? Color.FromArgb(40, 38, 49) : Color.FromArgb(255, 254, 252);
+        Color border = darkMode ? Color.FromArgb(66, 62, 78) : Color.FromArgb(224, 217, 208);
+
+        float lx = 22, lwPane = LeftW - 44;
+        var stageR = new RectangleF(lx, TitleH + 42, lwPane, 224);
+        using (var sp = new SolidBrush(stagePane))
+            g.FillRectangle(sp, lx - 3, TitleH + 39, lwPane + 6, 230);
+        FillRound(g, stageR, 18f, card, border, 1.15f);
+
+        if (previewCat == null) previewCat = new Cat(2);
+        if (stageReset) StepPreview(1.0, .016);
+        using (var clip = RoundedRect(stageR, 18f))
+        {
+            var st = g.Save();
+            g.SetClip(clip, CombineMode.Intersect);
+            g.TranslateTransform(stageR.X + stageR.Width * .5f, stageR.Y + stageR.Height * .73f);
+            g.ScaleTransform(1.24f, 1.24f);
+            previewCat.Draw(g, current.Coat, previewKitten.pose, watch.Elapsed.TotalSeconds);
+            g.Restore(st);
+        }
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.ScaleTransform(dpi, dpi);
+        if (zones.Count > 0 && StagePixelRect().Contains(e.ClipRectangle))
+        {
+            RenderStageOnly(e.Graphics, dark);
+            return;
+        }
         RenderTo(e.Graphics, dark, true);
     }
 

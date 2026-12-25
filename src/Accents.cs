@@ -4,6 +4,22 @@ using System.Drawing.Drawing2D;
 
 internal sealed partial class Cat
 {
+    readonly SolidBrush[] shadowBrushes =
+    {
+        new SolidBrush(Color.FromArgb(2, 45, 32, 31)),
+        new SolidBrush(Color.FromArgb(3, 45, 32, 31)),
+        new SolidBrush(Color.FromArgb(4, 45, 32, 31))
+    };
+    readonly Font meowFont = new Font("Arial", 11.5f, FontStyle.Bold, GraphicsUnit.Pixel);
+    readonly StringFormat meowFmt = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+
+    void DisposeAccents()
+    {
+        for (int i = 0; i < shadowBrushes.Length; i++) shadowBrushes[i].Dispose();
+        meowFont.Dispose();
+        meowFmt.Dispose();
+    }
+
     void Shadow(Graphics g)
     {
         // Soft contact at each foot and a diffuse, height-dependent cast shadow.
@@ -13,23 +29,21 @@ internal sealed partial class Cat
         float x2=(float)(b.x+r*.23),y2=(float)(Axes.Below*(b.Dot(Axes.Camera.nose)+r*.08));
         double alt=Math.Max(0,Math.Min(l,r)-22);
         double shrink=1/(1+alt*.012);
-        int shadeA=Math.Max(2,(int)Math.Round(4*shrink));
+        int shadeA=Math.Max(2,Math.Min(4,(int)Math.Round(4*shrink)));
+        SolidBrush ink=shadowBrushes[shadeA-2];
         for(int i=0;i<5;i++)
         {
-            using(var ink=new SolidBrush(Color.FromArgb(shadeA,45,32,31)))
+            float width=(float)((13+i*1.5f)*shrink);
+            g.FillEllipse(ink,Math.Min(x1,x2)-width,Math.Min(y1,y2)-width*.35f,
+                Math.Abs(x1-x2)+width*2,Math.Abs(y1-y2)+width*.7f);
+            for(int k=0;k<4;k++)
             {
-                float width=(float)((13+i*1.5f)*shrink);
-                g.FillEllipse(ink,Math.Min(x1,x2)-width,Math.Min(y1,y2)-width*.35f,
-                    Math.Abs(x1-x2)+width*2,Math.Abs(y1-y2)+width*.7f);
-                for(int k=0;k<4;k++)
-                {
-                    V foot=paws[k];
-                    double h=foot.Dot(Axes.Camera.up);
-                    if(h>14)continue;
-                    float offset=(float)(Axes.Below*foot.Dot(Axes.Camera.nose));
-                    float size=5+i*.9f;
-                    g.FillEllipse(ink,(float)foot.x-size,offset-size*.4f,2*size,.8f*size);
-                }
+                V foot=paws[k];
+                double h=foot.Dot(Axes.Camera.up);
+                if(h>14)continue;
+                float offset=(float)(Axes.Below*foot.Dot(Axes.Camera.nose));
+                float size=5+i*.9f;
+                g.FillEllipse(ink,(float)foot.x-size,offset-size*.4f,2*size,.8f*size);
             }
         }
     }
@@ -115,11 +129,9 @@ internal sealed partial class Cat
                 g.FillPath(fill,path);
                 g.DrawPath(edge,path);
             }
-            using(var font=new Font("Arial",11.5f,FontStyle.Bold,GraphicsUnit.Pixel))
             using(var textBrush=new SolidBrush(Color.FromArgb(strokeA,28,22,28)))
-            using(var fmt=new StringFormat{Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center})
             {
-                g.DrawString("MEOW!",font,textBrush,new RectangleF(-32,-12.5f,64,27),fmt);
+                g.DrawString("MEOW!",meowFont,textBrush,new RectangleF(-32,-12.5f,64,27),meowFmt);
             }
         }
         g.Restore(state);

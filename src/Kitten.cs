@@ -587,16 +587,16 @@ internal sealed partial class Kitten
     {
         bool busy=action=="spinFall"||action=="roll"||action=="sleep"||action=="wake";
         // Second-order ear spring driven by acceleration, turns and paw impacts.
-        double accel=(path.speed-prevSpeed)/Math.Max(.008,dt);
+        double accel=(path.speed-prevSpeed)/Math.Max(.001,dt);
         prevSpeed=path.speed;
-        double impulse=Ease.Bound(accel*.00045,-.28,.28)+(hit!=0?.26:0);
+        double accelForce=Ease.Bound(accel*.00045,-.28,.28)*21;
+        if(hit!=0)earVel+=.26*.42;
         int steps=Math.Max(1,(int)Math.Ceiling(dt/.012));
         double h=dt/steps;
         for(int i=0;i<steps;i++)
         {
-            earVel+=((-earSpring)*260-earVel*16+impulse*42)*h;
+            earVel+=((-earSpring)*260-earVel*16+accelForce)*h;
             earSpring=Ease.Bound(earSpring+earVel*h,-.35,.35);
-            impulse=0;
         }
         // Natural gentle blink cadence (including occasional playful double-blink).
         blink+=dt;

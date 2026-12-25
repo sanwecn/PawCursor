@@ -12,8 +12,8 @@ internal sealed class Pursuit
     double target,rotationGoal,turnSpeed,reverse,swerve,spinSign;
     V previous,lag,drag,chaseVel;
     double spring,torque;
-    readonly V[] recent=new V[24];
-    readonly double[] times=new double[24];
+    readonly V[] recent=new V[64];
+    readonly double[] times=new double[64];
     int count,index;
 
     public static V Forward(double angle){return new V(Math.Sin(angle),0,Math.Cos(angle));}
